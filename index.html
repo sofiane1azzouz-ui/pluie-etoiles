@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pluie d'étoiles</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; background: #10182b; color: #f6f1e4;
+    font-family: ui-rounded, "Trebuchet MS", system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  #infos { position: fixed; top: max(16px, env(safe-area-inset-top)); left: 20px; right: 20px;
+    display: flex; justify-content: space-between; font-size: 20px; font-weight: 700; pointer-events: none; }
+  #menu { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 18px; padding: 24px; text-align: center; background: rgba(16, 24, 43, .8); }
+  #menu[hidden] { display: none; }
+  h1 { font-size: clamp(36px, 11vw, 64px); line-height: 1.05; color: #ffd25e; }
+  p { font-size: 18px; line-height: 1.5; max-width: 320px; }
+  button { font: inherit; font-size: 20px; font-weight: 700; padding: 14px 36px; border: 0;
+    border-radius: 14px; background: #ffd25e; color: #10182b; cursor: pointer; }
+  button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+</style>
+</head>
+<body>
+<canvas id="jeu"></canvas>
+<div id="infos"><span id="score">Score : 0</span><span id="vies">Vies : 3</span></div>
+<div id="menu">
+  <h1 id="titre">Pluie d'étoiles</h1>
+  <p id="texte">Glisse ton doigt pour attraper les étoiles. Évite les météorites rouges !</p>
+  <button id="jouer">Jouer</button>
+</div>
+
+<script>
+// ----- Réglages : change ces valeurs pour modifier le jeu -----
+const VIES_DEPART = 3;
+const VITESSE_DEPART = 190;    // vitesse de chute, en pixels par seconde
+const CHANCE_METEORITE = 0.28; // 0 = jamais, 1 = toujours
+const LARGEUR_PANIER = 92;
+
+const canvas = document.getElementById("jeu");
+const ctx = canvas.getContext("2d");
+const $ = id => document.getElementById(id);
+
+let largeur, hauteur, panierX, objets = [], score = 0, vies = 0;
+let enJeu = false, attente = 0, dernier = 0;
+const touches = {};
+let record = 0;
+try { record = Number(localStorage.getItem("record")) || 0; } catch (e) {}
+
+function redimensionner() {
+  const ratio = window.devicePixelRatio || 1;
+  largeur = innerWidth;
+  hauteur = innerHeight;
+  canvas.width = largeur * ratio;
+  canvas.height = hauteur * ratio;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  placerPanier(panierX ?? largeur / 2);
+}
+
+function placerPanier(x) {
+  const demi = LARGEUR_PANIER / 2;
+  panierX = Math.max(demi, Math.min(largeur - demi, x));
+}
+
+function afficherInfos() {
+  $("score").textContent = "Score : " + score;
+  $("vies").textContent = "Vies : " + vies;
+}
+
+function demarrer() {
+  objets = [];
+  score = 0;
+  vies = VIES_DEPART;
+  attente = 0;
+  enJeu = true;
+  $("menu").hidden = true;
+  afficherInfos();
+}
+
+function terminer() {
+  enJeu = false;
+  const nouveau = score > record;
+  if (nouveau) {
+    record = score;
+    try { localStorage.setItem("record", record); } catch (e) {}
+  }
+  $("titre").textContent = nouveau ? "Nouveau record !" : "Partie finie";
+  $("texte").textContent = "Score : " + score + ". Ton record : " + record + ".";
+  $("jouer").textContent = "Rejouer";
+  $("menu").hidden = false;
+}
+
+function avancer(dt) {
+  if (touches.ArrowLeft) placerPanier(panierX - 520 * dt);
+  if (touches.ArrowRight) placerPanier(panierX + 520 * dt);
+
+  attente -= dt;
+  if (attente <= 0) {
+    objets.push({
+      x: 24 + Math.random() * (largeur - 48),
+      y: -24,
+      meteorite: Math.random() < CHANCE_METEORITE,
+      vitesse: (VITESSE_DEPART + score * 5) * (0.85 + Math.random() * 0.3)
+    });
+    attente = Math.max(0.35, 0.95 - score * 0.012);
+  }
+
+  const panierY = hauteur - 90;
+  objets = objets.filter(o => {
+    o.y += o.vitesse * dt;
+    const attrape = o.y > panierY - 14 && o.y < panierY + 30 &&
+      Math.abs(o.x - panierX) < LARGEUR_PANIER / 2 + 10;
+    if (attrape) {
+      if (o.meteorite) vies--; else score++;
+      return false;
+    }
+    if (o.y > hauteur + 24) {
+      if (!o.meteorite) vies--; // une étoile ratée coûte une vie
+      return false;
+    }
+    return true;
+  });
+  vies = Math.max(0, vies);
+  afficherInfos();
+  if (vies === 0) terminer();
+}
+
+function dessinerEtoile(x, y, rayon) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 ? rayon * 0.48 : rayon;
+    const a = i * Math.PI / 5 - Math.PI / 2;
+    ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+function dessiner() {
+  ctx.clearRect(0, 0, largeur, hauteur);
+  ctx.fillStyle = "#3a4768";
+  for (let i = 0; i < 50; i++) {
+    ctx.fillRect((i * 97) % largeur, (i * 173) % hauteur, 2, 2);
+  }
+  for (const o of objets) {
+    if (o.meteorite) {
+      ctx.fillStyle = "#e5533d";
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, 17, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#a83425";
+      ctx.beginPath();
+      ctx.arc(o.x - 5, o.y - 4, 5, 0, Math.PI * 2);
+      ctx.arc(o.x + 6, o.y + 5, 3, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = "#ffd25e";
+      dessinerEtoile(o.x, o.y, 19);
+    }
+  }
+  const y = hauteur - 90, d = LARGEUR_PANIER / 2;
+  ctx.fillStyle = "#6fd3c1";
+  ctx.beginPath();
+  ctx.moveTo(panierX - d, y);
+  ctx.lineTo(panierX + d, y);
+  ctx.lineTo(panierX + d - 14, y + 36);
+  ctx.lineTo(panierX - d + 14, y + 36);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function boucle(temps) {
+  const dt = Math.min((temps - dernier) / 1000, 0.05);
+  dernier = temps;
+  if (enJeu) avancer(dt);
+  dessiner();
+  requestAnimationFrame(boucle);
+}
+
+addEventListener("resize", redimensionner);
+canvas.addEventListener("pointerdown", e => placerPanier(e.clientX));
+canvas.addEventListener("pointermove", e => placerPanier(e.clientX));
+addEventListener("keydown", e => { touches[e.key] = true; });
+addEventListener("keyup", e => { touches[e.key] = false; });
+$("jouer").addEventListener("click", demarrer);
+
+redimensionner();
+requestAnimationFrame(boucle);
+</script>
+</body>
+</html>
